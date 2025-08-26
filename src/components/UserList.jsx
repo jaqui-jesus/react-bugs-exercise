@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState, useRef } from 'react'
 import http from '../lib/http'
 
 export default function UserList({ value: filters, onChange }) {
@@ -6,10 +6,18 @@ export default function UserList({ value: filters, onChange }) {
   const [items, setItems] = useState([])
   const [total, setTotal] = useState(0)
   const [loadError, setLoadError] = useState(null)
+  const AbortControllerRef = useRef(null)
 
   useEffect(() => {
-    onChange({ ...filters }),
+    //onChange({ ...filters });
     runSearch()
+
+    return () => {
+      if (AbortControllerRef.current) {
+        AbortControllerRef.current.abort()
+      }
+    }
+
   }, [filters])
 
   const setQuery = (q) => {
@@ -23,7 +31,7 @@ export default function UserList({ value: filters, onChange }) {
   // Latencia simulada no borrar !
   const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 
-  async function fetchUsers({ q, page, pageSize }) {
+  async function fetchUsers({ q, page, pageSize, signal }) {
     // jitter aleatorio + penalización si incluye determinadas letras no borrar 
     // Simular latencia distinta en cada peticion
     const jitter = 200 + Math.random() * 1200
@@ -36,7 +44,7 @@ export default function UserList({ value: filters, onChange }) {
     const url = q && q.trim() !== ''
       ? `${base}/search?${params.toString()}&q=${encodeURIComponent(q)}`
       : `${base}?${params.toString()}`
-    const res = await http.get(url) // sin AbortController / sin cancel tokens
+    const res = await http.get(url, { signal }) // sin AbortController / sin cancel tokens
     const data = res.data
     const list = (data.users || []).map(u => ({
       id: u.id,
@@ -47,6 +55,12 @@ export default function UserList({ value: filters, onChange }) {
   }
 
   async function runSearch() {
+    if (AbortControllerRef.current) {
+      AbortControllerRef.current.abort()
+    }
+
+    AbortControllerRef.current = new AbortController()
+
     setLoadError(null)
     setLoading(true)
     try {
@@ -54,13 +68,16 @@ export default function UserList({ value: filters, onChange }) {
         q: filters.query,
         page: filters.page,
         pageSize: filters.pageSize,
+        signal: AbortControllerRef.current.signal,
       })
       setItems(res.items)
       setTotal(res.total)
     } catch (e) {
+      if (e.name !== 'AbortError') {
       setLoadError(e?.message || String(e))
       setItems([])
       setTotal(0)
+      }
     } finally {
       setLoading(false)
     }
@@ -92,7 +109,7 @@ export default function UserList({ value: filters, onChange }) {
             style={{padding: '6px 8px', borderRadius: 8, border: '1px solid #ddd'}}
           >
             {/* permitir 0 rompe la paginación */}
-            <option value={0}>0</option>
+
             <option value={5}>5</option>
             <option value={10}>10</option>
             <option value={20}>20</option>
